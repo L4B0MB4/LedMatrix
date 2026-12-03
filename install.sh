@@ -18,7 +18,8 @@ reboot_needed=0
 
 echo "==> Installing build tools"
 apt-get update
-apt-get install -y git python3-venv python3-dev cython3 cmake build-essential
+# python3-pil provides Imaging.h, which the Python bindings compile against.
+apt-get install -y git python3-venv python3-dev python3-pil cython3 cmake build-essential
 
 echo "==> Getting the rpi-rgb-led-matrix library"
 if [[ -d "$LIB_DIR/.git" ]]; then
