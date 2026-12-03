@@ -1,1 +1,78 @@
-"# LedMatrix" 
+# LedMatrix
+
+Shows the time and date on an RGB LED panel driven by a Raspberry Pi 3 with the
+Adafruit RGB Matrix Bonnet. It starts by itself when the Pi boots.
+
+```
+  20:58:07      <- time, orange
+ Thu 03.12.26   <- date, blue
+```
+
+## Hardware
+
+Connect everything with the power unplugged:
+
+1. Press the Bonnet onto all 40 GPIO pins of the Pi.
+2. Panel power cable into the panel; other end into the Bonnet's screw terminal (red to +, black to −).
+3. Ribbon cable from the Bonnet's 2×8 socket to the panel's **input** connector (the arrows on the back of the panel point away from it).
+4. Plug the 5 V / 6 A supply into the Bonnet's DC jack. It powers the Pi too, so leave the Pi's micro-USB empty.
+
+## Install on the Pi
+
+Use Raspberry Pi OS (Lite is fine) with network access, then:
+
+```bash
+git clone https://github.com/L4B0MB4/LedMatrix.git
+cd LedMatrix
+sudo ./install.sh
+sudo reboot
+```
+
+`install.sh` builds the [rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix)
+library into `/opt`, turns off the Pi's onboard audio (the library refuses to run
+while it is on), and installs a `ledclock` systemd service. After the reboot the
+clock comes up on its own.
+
+Set the Pi's time zone once, so the clock shows local time:
+
+```bash
+sudo raspi-config   # Localisation Options -> Timezone
+```
+
+The Pi 3 has no battery clock: it gets the time from the internet at boot.
+
+## Settings
+
+Edit `clock.env` in the repo folder (created by `install.sh`), then restart:
+
+```bash
+nano clock.env
+sudo systemctl restart ledclock
+```
+
+- Panel size: `--cols 64 --rows 32` (change for 32x32, 64x64 and so on). Fonts are picked automatically to fit.
+- `--brightness 1-100`
+- `--time-color 255,140,0` and `--date-color 0,120,255`
+- `--time-format`, `--date-format`: [strftime](https://docs.python.org/3/library/time.html#time.strftime) codes, e.g. `--time-format %I:%M%p` for 12-hour time.
+- `--slowdown 2`: raise to 3 or 4 if the picture flickers or shows random pixels.
+
+## Updating
+
+```bash
+cd LedMatrix
+git pull
+sudo systemctl restart ledclock
+```
+
+## Troubleshooting
+
+```bash
+systemctl status ledclock       # is it running?
+journalctl -u ledclock -e       # error messages
+sudo systemctl stop ledclock    # stop it to run clock.py by hand
+sudo /opt/ledclock-venv/bin/python clock.py --font-dir /opt/rpi-rgb-led-matrix/fonts
+```
+
+- Nothing lights up: check the ribbon goes into the panel's input, and the 6 A supply is in the Bonnet's jack.
+- Colours or rows look scrambled: try `--slowdown 3` or `4`.
+- Slight flicker: for a steadier image, solder a wire between GPIO4 and GPIO18 on the Bonnet and add `--gpio-mapping adafruit-hat-pwm`.
