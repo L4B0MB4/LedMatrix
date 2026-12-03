@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # One-time setup on the Raspberry Pi. Run from the cloned repo:
 #   sudo ./install.sh
-# Safe to run again (e.g. after a git pull).
+# Safe to run again (e.g. after a git pull). If the LED library is already
+# installed it is not rebuilt; pass --rebuild to update and rebuild it.
 set -euo pipefail
+
+REBUILD=0
+[[ "${1:-}" == "--rebuild" ]] && REBUILD=1
 
 if [[ $EUID -ne 0 ]]; then
   echo "Please run with sudo: sudo ./install.sh" >&2
@@ -21,17 +25,22 @@ apt-get update
 # python3-pil provides Imaging.h, which the Python bindings compile against.
 apt-get install -y git python3-venv python3-dev python3-pil cython3 cmake build-essential
 
-echo "==> Getting the rpi-rgb-led-matrix library"
-if [[ -d "$LIB_DIR/.git" ]]; then
-  git -C "$LIB_DIR" pull --ff-only
+if [[ $REBUILD -eq 0 ]] && [[ -x "$VENV_DIR/bin/python" ]] \
+   && "$VENV_DIR/bin/python" -c "import rgbmatrix" 2>/dev/null; then
+  echo "==> LED library already installed, skipping the build (use --rebuild to force it)"
 else
-  git clone --depth 1 https://github.com/hzeller/rpi-rgb-led-matrix.git "$LIB_DIR"
-fi
+  echo "==> Getting the rpi-rgb-led-matrix library"
+  if [[ -d "$LIB_DIR/.git" ]]; then
+    git -C "$LIB_DIR" pull --ff-only
+  else
+    git clone --depth 1 https://github.com/hzeller/rpi-rgb-led-matrix.git "$LIB_DIR"
+  fi
 
-echo "==> Building the Python bindings (takes several minutes on a Pi 3)"
-[[ -d "$VENV_DIR" ]] || python3 -m venv "$VENV_DIR"
-"$VENV_DIR/bin/pip" install --upgrade pip
-"$VENV_DIR/bin/pip" install "$LIB_DIR"
+  echo "==> Building the Python bindings (takes 10-20 minutes on a Pi 3)"
+  [[ -d "$VENV_DIR" ]] || python3 -m venv "$VENV_DIR"
+  "$VENV_DIR/bin/pip" install --upgrade pip
+  "$VENV_DIR/bin/pip" install "$LIB_DIR"
+fi
 
 echo "==> Turning off onboard audio (it clashes with the matrix timing)"
 CONFIG=/boot/firmware/config.txt

@@ -58,11 +58,17 @@ sudo systemctl restart ledclock
 
 ## Updating
 
+Changes to the clock are plain Python, so nothing has to be rebuilt:
+
 ```bash
 cd LedMatrix
 git pull
 sudo systemctl restart ledclock
 ```
+
+Running `sudo ./install.sh` again is quick too: it skips the LED library build
+when the library is already installed. To update and rebuild the library itself
+(10-20 minutes on a Pi 3), run `sudo ./install.sh --rebuild`.
 
 ## Troubleshooting
 
