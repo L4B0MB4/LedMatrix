@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """LED matrix clock (Adafruit RGB Matrix Bonnet).
 
-Layout: the time in the top-left corner, an emoji (🎧 by default) as large as
-fits in the top-right corner, and below them an area for messages (text and emojis) sent through a
+Layout: the time in the top-left corner, an emoji (🎧 by default) as tall as the
+digits in the top-right corner, and below them an area for messages (text and emojis) sent through a
 small HTTP API (see api.py).
 
 Uses the hzeller/rpi-rgb-led-matrix Python bindings. Run as root (the
@@ -64,6 +64,32 @@ def parse_args():
     return p.parse_args()
 
 
+def digit_rows(path, baseline):
+    """(top row, height) of the lit part of the digit '0' in a BDF font
+    whose box starts at row 0, read from the font file. None if not found."""
+    glyph = bbx = bitmap = None
+    with open(path, encoding="latin-1") as f:
+        for line in f:
+            parts = line.split()
+            if not parts:
+                continue
+            if parts[0] == "ENCODING":
+                glyph = parts[1] == "48"
+            elif glyph and parts[0] == "BBX":
+                bbx = [int(v) for v in parts[1:5]]
+            elif glyph and parts[0] == "BITMAP":
+                bitmap = []
+            elif glyph and parts[0] == "ENDCHAR":
+                break
+            elif bitmap is not None:
+                bitmap.append(int(parts[0], 16))
+    if not bbx or not bitmap or not any(bitmap):
+        return None
+    lit = [i for i, row in enumerate(bitmap) if row]
+    glyph_top = baseline - bbx[1] - bbx[3]  # row of the glyph's first bitmap line
+    return glyph_top + lit[0], lit[-1] - lit[0] + 1
+
+
 def load_fonts(font_dir, names):
     fonts = []
     for name in names:
@@ -90,16 +116,19 @@ class Layout:
         # the top half, left of the icon. Sample with the widest digits.
         sample = time.struct_time((2026, 12, 30, 20, 58, 58, 3, 364, 0))
         room = args.cols - 2 * MARGIN - (self.MIN_ICON + ICON_GAP if self.icon else 0)
-        self.time_fmt, self.time_font = args.short_time_format, fonts[-1][1]
+        self.time_fmt, (name, self.time_font) = args.short_time_format, fonts[-1]
         for fmt in (args.time_format, args.short_time_format):
             text = time.strftime(fmt, sample)
-            fit = next((f for _, f in fonts if text_width(f, text) <= room and f.height <= args.rows // 2), None)
+            fit = next(((n, f) for n, f in fonts if text_width(f, text) <= room and f.height <= args.rows // 2), None)
             if fit:
-                self.time_fmt, self.time_font = fmt, fit
+                self.time_fmt, (name, self.time_font) = fmt, fit
                 break
         self.time_x = MARGIN
         self.time_y = self.time_font.baseline  # font box starts at the top row
         self.time_end = self.time_x + text_width(self.time_font, time.strftime(self.time_fmt, sample))
+        # Rows the digits actually cover, so the icon can match them.
+        self.digits = (digit_rows(os.path.join(args.font_dir, name + ".bdf"), self.time_font.baseline)
+                       or (0, self.time_font.height))
         self.icon_pixels = []
 
         # Message area: everything below the time.
@@ -109,16 +138,18 @@ class Layout:
         self.emoji_h = max(5, min(self.area_h - 2, round(self.msg_font.height * 0.8)))
 
     def place_icon(self, cols, emojis):
-        """Biggest version of the icon that fits from ICON_GAP columns after
-        the seconds to the right edge, and above the message area."""
+        """The icon as tall as the clock digits and level with them,
+        ICON_GAP columns after the seconds (smaller if the panel is too
+        narrow for that)."""
         if not self.icon:
             return
         x = self.time_end + ICON_GAP
-        for h in range(self.area_top, 3, -1):
+        top, height = self.digits
+        for h in range(height, 3, -1):
             w, pixels = emojis.render(self.icon, h)
             if w <= cols - x:
                 break
-        y = (self.area_top - h) // 2
+        y = top + (height - h) // 2
         self.icon_pixels = [(x + px, y + py, r, g, b) for px, py, r, g, b in pixels]
 
 

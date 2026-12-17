@@ -52,7 +52,7 @@ sudo systemctl restart ledclock
 
 - Panel size: `--cols 64 --rows 32` (change for 32x32, 64x64 and so on). Fonts are picked automatically to fit.
 - `--brightness 1-100`
-- `--icon 🎧` (default): the emoji in the top-right corner, drawn as large as fits from two columns after the seconds to the panel edge. Any emoji works; `--icon none` hides it.
+- `--icon 🎧` (default): the emoji in the top-right corner, as tall as the clock digits, two columns after the seconds. Any emoji works; `--icon none` hides it.
 - `--time-color 255,140,0`
 - `--time-format`: [strftime](https://docs.python.org/3/library/time.html#time.strftime) codes, e.g. `--time-format %I:%M%p` for 12-hour time. If it does not fit next to the icon, `--short-time-format` (`%H:%M`) is used.
 - `--slowdown 2`: raise to 3 or 4 if the picture flickers or shows random pixels.
