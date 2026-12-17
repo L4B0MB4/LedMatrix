@@ -241,8 +241,10 @@ def main():
 
         time_text = time.strftime(layout.time_fmt, time.localtime())
         icon_on = api.icon.shown(t) if api else True  # switched through POST /icon
-        if message or (time_text, icon_on) != last:  # messages may scroll, so redraw every frame
-            last = (time_text, icon_on)
+        # Redraw when anything visible changes, incl. each pixel a message scrolls.
+        state = (time_text, icon_on, id(message), message.position(t) if message else None)
+        if state != last:
+            last = state
             canvas.Clear()
             graphics.DrawText(canvas, layout.time_font, layout.time_x, layout.time_y, time_color, time_text)
             for x, y, r, g, b in layout.icon_pixels if icon_on else ():
@@ -250,7 +252,10 @@ def main():
             if message:
                 message.draw(canvas, t)
             canvas = matrix.SwapOnVSync(canvas)
-        time.sleep(0.02 if message else 0.05)
+        # Scrolling text: wake up exactly when it is due to move one pixel, so
+        # every frame moves it by one (a fixed sleep sometimes gives 0 or 2).
+        due = message.next_move(t) if message else None
+        time.sleep(min(0.05, max(0.0, due - time.monotonic())) if due else 0.05)
 
     matrix.Clear()
 

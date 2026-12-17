@@ -181,13 +181,27 @@ class Message:
     def done(self, now):
         return self.start is not None and now - self.start >= self.duration
 
-    def draw(self, canvas, now):
+    def position(self, now):
+        """Scroll position at `now` in whole pixels (0 for still messages).
+        Starts the message's clock the first time it is asked."""
         if self.start is None:
             self.start = now
+        if not self.scrolls:
+            return 0
+        return int((now - self.start) * SCROLL_SPEED) % (self.width + self.cols)
+
+    def next_move(self, now):
+        """When the text moves on by the next pixel (None if it does not scroll)."""
+        if not self.scrolls or self.start is None:
+            return None
+        steps = int((now - self.start) * SCROLL_SPEED) + 1
+        return self.start + steps / SCROLL_SPEED
+
+    def draw(self, canvas, now):
         if self.scrolls:
-            shift = int((now - self.start) * SCROLL_SPEED) % (self.width + self.cols)
-            x0 = self.cols - shift
+            x0 = self.cols - self.position(now)
         else:
+            self.position(now)
             x0 = (self.cols - self.width) // 2
         for x, kind, data in self.parts:
             px = x0 + x
