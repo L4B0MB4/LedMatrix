@@ -1,11 +1,14 @@
 # LedMatrix
 
-Shows the time and date on an RGB LED panel driven by a Raspberry Pi 3 with the
-Adafruit RGB Matrix Bonnet. It starts by itself when the Pi boots.
+Shows the time on an RGB LED panel driven by a Raspberry Pi 3 with the
+Adafruit RGB Matrix Bonnet, with a headphones icon (or the date) below it.
+It starts by itself when the Pi boots.
 
 ```
   20:58:07      <- time, orange
- Thu 03.12.26   <- date, blue
+    .###.
+   #     #      <- headphones icon, blue
+   ##   ##         (or the date, with --bottom date)
 ```
 
 ## Hardware
@@ -52,7 +55,8 @@ sudo systemctl restart ledclock
 
 - Panel size: `--cols 64 --rows 32` (change for 32x32, 64x64 and so on). Fonts are picked automatically to fit.
 - `--brightness 1-100`
-- `--time-color 255,140,0` and `--date-color 0,120,255`
+- `--bottom headphones` (default) or `--bottom date`: what is shown below the time. The icon is drawn in `clock.py` (`HEADPHONES`), so you can change its pixels there.
+- `--time-color 255,140,0`, `--icon-color 0,120,255` and `--date-color 0,120,255`
 - `--time-format`, `--date-format`: [strftime](https://docs.python.org/3/library/time.html#time.strftime) codes, e.g. `--time-format %I:%M%p` for 12-hour time.
 - `--slowdown 2`: raise to 3 or 4 if the picture flickers or shows random pixels.
 

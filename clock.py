@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Show the time and date on an RGB LED matrix (Adafruit RGB Matrix Bonnet).
+"""Show the time on an RGB LED matrix (Adafruit RGB Matrix Bonnet), with a
+headphones icon or the date below it.
 
 Uses the hzeller/rpi-rgb-led-matrix Python bindings. Run as root (the
 systemd service does this); the library drops to the 'daemon' user after
@@ -18,7 +19,18 @@ from rgbmatrix import RGBMatrix, RGBMatrixOptions, graphics
 # biggest one that fits the panel.
 TIME_FONTS = ["10x20", "9x18", "9x15", "8x13", "7x13B", "7x13", "6x13B", "6x10", "5x8", "5x7", "4x6"]
 DATE_FONTS = ["6x10", "6x9", "5x8", "5x7", "4x6"]
-GAP = 2  # pixels between the time line and the date line
+GAP = 2  # pixels between the time line and the line below it
+
+# Pixel art for --bottom headphones ('#' = lit), 6 pixels tall on a 32-row
+# panel and scaled up on taller ones.
+HEADPHONES = [
+    "..#####..",
+    ".#.....#.",
+    "#.......#",
+    "##.....##",
+    "##.....##",
+    "##.....##",
+]
 
 
 def parse_color(text):
@@ -26,7 +38,7 @@ def parse_color(text):
         r, g, b = (int(v) for v in text.split(","))
     except ValueError:
         raise argparse.ArgumentTypeError("colour must look like 255,120,0")
-    return graphics.Color(r, g, b)
+    return (r, g, b)
 
 
 def parse_args():
@@ -46,8 +58,11 @@ def parse_args():
                    help="strftime format for the date line (default '%%a %%d.%%m.%%y')")
     p.add_argument("--short-date-format", default="%d.%m.",
                    help="used when the date format does not fit the panel (default %%d.%%m.)")
+    p.add_argument("--bottom", choices=["headphones", "date"], default="headphones",
+                   help="what to show below the time (default headphones)")
     p.add_argument("--time-color", type=parse_color, default="255,140,0", help="r,g,b")
     p.add_argument("--date-color", type=parse_color, default="0,120,255", help="r,g,b")
+    p.add_argument("--icon-color", type=parse_color, default="0,120,255", help="r,g,b")
     p.add_argument("--font-dir", default=os.environ.get("LEDCLOCK_FONT_DIR", "/opt/rpi-rgb-led-matrix/fonts"),
                    help="folder with the .bdf fonts")
     return p.parse_args()
@@ -70,8 +85,30 @@ def load_fonts(font_dir, names):
     return fonts
 
 
-def pick_layout(args, time_fonts, date_fonts):
-    """Choose the time format and fonts so both lines fit on the panel."""
+def icon_scale(args):
+    """1 on a 32-row panel, 2 on a 64-row one; 0 if the icon does not fit."""
+    scale = max(1, args.rows // 32)
+    while scale and (len(HEADPHONES) * scale > args.rows // 2
+                     or len(HEADPHONES[0]) * scale > args.cols - 2):
+        scale -= 1
+    return scale
+
+
+def draw_icon(canvas, bitmap, x0, y0, scale, color):
+    for y, row in enumerate(bitmap):
+        for x, ch in enumerate(row):
+            if ch == "#":
+                for dy in range(scale):
+                    for dx in range(scale):
+                        canvas.SetPixel(x0 + x * scale + dx, y0 + y * scale + dy, *color)
+
+
+def pick_layout(args, time_fonts, date_fonts, bottom_height=None):
+    """Choose the time format and fonts so both lines fit on the panel.
+
+    bottom_height: pixels taken by an icon below the time; None means the
+    date is shown there instead.
+    """
     # A sample with the widest digits, so the layout never changes while running.
     sample = time.struct_time((2026, 12, 30, 20, 58, 58, 3, 364, 0))
     max_w = args.cols - 2
@@ -86,18 +123,28 @@ def pick_layout(args, time_fonts, date_fonts):
 
     date_fmt, date_font = first_fit(
         [args.date_format, args.short_date_format], date_fonts, args.rows // 3)
+    if bottom_height is None:
+        bottom_height = date_font.height
     time_fmt, time_font = first_fit(
-        [args.time_format, args.short_time_format], time_fonts, args.rows - date_font.height - GAP)
+        [args.time_format, args.short_time_format], time_fonts, args.rows - bottom_height - GAP)
     return time_fmt, time_font, date_fmt, date_font
 
 
 def main():
     args = parse_args()
 
+    scale = icon_scale(args) if args.bottom == "headphones" else 0
+    if args.bottom == "headphones" and scale < 1:
+        print("Panel too small for the headphones icon, showing the date instead.", file=sys.stderr)
+    icon_h = len(HEADPHONES) * scale if scale else None
+
     # Load fonts before creating the matrix: afterwards the process runs as
     # 'daemon' and may no longer be able to read the font folder.
     time_fmt, time_font, date_fmt, date_font = pick_layout(
-        args, load_fonts(args.font_dir, TIME_FONTS), load_fonts(args.font_dir, DATE_FONTS))
+        args, load_fonts(args.font_dir, TIME_FONTS), load_fonts(args.font_dir, DATE_FONTS), icon_h)
+    bottom_h = icon_h if icon_h else date_font.height
+    time_color = graphics.Color(*args.time_color)
+    date_color = graphics.Color(*args.date_color)
 
     options = RGBMatrixOptions()
     options.rows = args.rows
@@ -111,10 +158,12 @@ def main():
     canvas = matrix.CreateFrameCanvas()
 
     # Centre the two lines vertically as one block.
-    block = time_font.height + GAP + date_font.height
+    block = time_font.height + GAP + bottom_h
     top = (args.rows - block) // 2
     time_y = top + time_font.baseline
-    date_y = top + time_font.height + GAP + date_font.baseline
+    bottom_top = top + time_font.height + GAP
+    date_y = bottom_top + date_font.baseline
+    icon_x = (args.cols - len(HEADPHONES[0]) * scale) // 2
 
     running = True
 
@@ -134,9 +183,12 @@ def main():
             last = (time_text, date_text)
             canvas.Clear()
             x = (args.cols - text_width(time_font, time_text)) // 2
-            graphics.DrawText(canvas, time_font, x, time_y, args.time_color, time_text)
-            x = (args.cols - text_width(date_font, date_text)) // 2
-            graphics.DrawText(canvas, date_font, x, date_y, args.date_color, date_text)
+            graphics.DrawText(canvas, time_font, x, time_y, time_color, time_text)
+            if icon_h:
+                draw_icon(canvas, HEADPHONES, icon_x, bottom_top, scale, args.icon_color)
+            else:
+                x = (args.cols - text_width(date_font, date_text)) // 2
+                graphics.DrawText(canvas, date_font, x, date_y, date_color, date_text)
             canvas = matrix.SwapOnVSync(canvas)
         time.sleep(0.05)
 
