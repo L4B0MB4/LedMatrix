@@ -23,7 +23,8 @@ reboot_needed=0
 echo "==> Installing build tools"
 apt-get update
 # python3-pil provides Imaging.h, which the Python bindings compile against.
-apt-get install -y git python3-venv python3-dev python3-pil cython3 cmake build-essential
+# fonts-noto-color-emoji: colour emojis for messages sent through the API.
+apt-get install -y git python3-venv python3-dev python3-pil cython3 cmake build-essential fonts-noto-color-emoji
 
 if [[ $REBUILD -eq 0 ]] && [[ -x "$VENV_DIR/bin/python" ]] \
    && "$VENV_DIR/bin/python" -c "import rgbmatrix" 2>/dev/null; then
@@ -41,6 +42,9 @@ else
   "$VENV_DIR/bin/pip" install --upgrade pip
   "$VENV_DIR/bin/pip" install "$LIB_DIR"
 fi
+
+echo "==> Installing Pillow (draws emojis in messages)"
+"$VENV_DIR/bin/pip" install --quiet pillow
 
 echo "==> Turning off onboard audio (it clashes with the matrix timing)"
 CONFIG=/boot/firmware/config.txt

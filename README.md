@@ -59,6 +59,44 @@ sudo systemctl restart ledclock
 - `--time-color 255,140,0`, `--icon-color 0,120,255` and `--date-color 0,120,255`
 - `--time-format`, `--date-format`: [strftime](https://docs.python.org/3/library/time.html#time.strftime) codes, e.g. `--time-format %I:%M%p` for 12-hour time.
 - `--slowdown 2`: raise to 3 or 4 if the picture flickers or shows random pixels.
+- `--api-port 8080` (`0` turns the message API off), `--message-color 255,255,255`, `--message-seconds 15`
+
+## Sending messages
+
+The clock runs a small web server on port 8080. A message (text and emojis)
+takes over the whole panel, scrolls if it is wider than the panel, and after the
+given number of seconds the clock comes back. Messages sent meanwhile wait their turn.
+
+**From a browser** (phone or PC on the same network): open `http://<pi-name>:8080/`,
+type a message, pick a colour and press *Show*.
+
+**From a script:**
+
+```bash
+curl -X POST http://<pi-name>:8080/message \
+     -H 'Content-Type: application/json' \
+     -d '{"text": "Dinner is ready 🍝", "color": "#ff8800", "seconds": 20}'
+
+curl -X POST http://<pi-name>:8080/message -d 'Just text works too 👋'
+curl -X DELETE http://<pi-name>:8080/message      # back to the clock now
+```
+
+From Windows PowerShell 5.1, send the body as UTF-8 bytes so emojis survive:
+
+```powershell
+$body = [Text.Encoding]::UTF8.GetBytes('{"text": "Hallo 🎧", "seconds": 10}')
+Invoke-RestMethod -Method Post -Uri http://<pi-name>:8080/message -ContentType 'application/json' -Body $body
+```
+
+| Field     | Default                   | Notes                                  |
+|-----------|---------------------------|----------------------------------------|
+| `text`    | required                  | up to 200 characters, one line         |
+| `color`   | `--message-color`         | `"#rrggbb"`, `"r,g,b"` or `[r, g, b]`  |
+| `seconds` | `--message-seconds` (15)  | 1–600; scrolling text finishes its pass |
+
+Emojis come from the Noto Color Emoji font and are scaled down to fit the
+panel, so detailed ones get blurry. The API has no password: anyone on your home
+network can send messages. Do not forward port 8080 to the internet.
 
 ## Updating
 

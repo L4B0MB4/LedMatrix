@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Show the time on an RGB LED matrix (Adafruit RGB Matrix Bonnet), with a
-headphones icon or the date below it.
+headphones icon or the date below it. Messages with text and emojis can be
+sent through a small HTTP API (see api.py); they take over the panel for a
+while and then the clock comes back.
 
 Uses the hzeller/rpi-rgb-led-matrix Python bindings. Run as root (the
 systemd service does this); the library drops to the 'daemon' user after
@@ -14,6 +16,8 @@ import sys
 import time
 
 from rgbmatrix import RGBMatrix, RGBMatrixOptions, graphics
+
+from messages import EmojiRenderer, Message, text_width
 
 # Fonts from rpi-rgb-led-matrix/fonts, largest first. The clock picks the
 # biggest one that fits the panel.
@@ -63,13 +67,16 @@ def parse_args():
     p.add_argument("--time-color", type=parse_color, default="255,140,0", help="r,g,b")
     p.add_argument("--date-color", type=parse_color, default="0,120,255", help="r,g,b")
     p.add_argument("--icon-color", type=parse_color, default="0,120,255", help="r,g,b")
+    p.add_argument("--api-port", type=int, default=8080,
+                   help="port for the message API and web page, 0 to turn it off (default 8080)")
+    p.add_argument("--api-host", default="0.0.0.0", help="address the API listens on (default all)")
+    p.add_argument("--message-color", type=parse_color, default="255,255,255",
+                   help="default colour for messages, r,g,b")
+    p.add_argument("--message-seconds", type=float, default=15,
+                   help="default time a message is shown (default 15)")
     p.add_argument("--font-dir", default=os.environ.get("LEDCLOCK_FONT_DIR", "/opt/rpi-rgb-led-matrix/fonts"),
                    help="folder with the .bdf fonts")
     return p.parse_args()
-
-
-def text_width(font, text):
-    return sum(max(font.CharacterWidth(ord(c)), 0) for c in text)
 
 
 def load_fonts(font_dir, names):
@@ -140,11 +147,24 @@ def main():
 
     # Load fonts before creating the matrix: afterwards the process runs as
     # 'daemon' and may no longer be able to read the font folder.
+    time_fonts = load_fonts(args.font_dir, TIME_FONTS)
     time_fmt, time_font, date_fmt, date_font = pick_layout(
-        args, load_fonts(args.font_dir, TIME_FONTS), load_fonts(args.font_dir, DATE_FONTS), icon_h)
+        args, time_fonts, load_fonts(args.font_dir, DATE_FONTS), icon_h)
     bottom_h = icon_h if icon_h else date_font.height
     time_color = graphics.Color(*args.time_color)
     date_color = graphics.Color(*args.date_color)
+
+    api = None
+    if args.api_port:
+        # Messages use the biggest font that fits, with emojis a bit smaller.
+        msg_font = next((f for _, f in time_fonts if f.height <= args.rows - 2), time_fonts[-1][1])
+        emojis = EmojiRenderer(max(5, min(args.rows - 2, round(msg_font.height * 0.8))))
+
+        def prepare(text, color, seconds):
+            return Message(text, color, seconds, msg_font, emojis, args.cols, args.rows)
+
+        from api import Api
+        api = Api(args.api_host, args.api_port, prepare, args.message_color, args.message_seconds)
 
     options = RGBMatrixOptions()
     options.rows = args.rows
@@ -156,6 +176,8 @@ def main():
     options.brightness = args.brightness
     matrix = RGBMatrix(options=options)
     canvas = matrix.CreateFrameCanvas()
+    if api:
+        api.start()
 
     # Centre the two lines vertically as one block.
     block = time_font.height + GAP + bottom_h
@@ -175,7 +197,25 @@ def main():
     signal.signal(signal.SIGINT, stop)
 
     last = None
+    message = None
     while running:
+        if api:
+            if api.clear.is_set():
+                api.clear.clear()
+                message, last = None, None
+            if message is None:
+                message = api.next_message()
+        if message:
+            t = time.monotonic()
+            if message.done(t):
+                message, last = None, None  # next message, or redraw the clock
+                continue
+            canvas.Clear()
+            message.draw(canvas, t)
+            canvas = matrix.SwapOnVSync(canvas)
+            time.sleep(0.02)
+            continue
+
         now = time.localtime()
         time_text = time.strftime(time_fmt, now)
         date_text = time.strftime(date_fmt, now)
