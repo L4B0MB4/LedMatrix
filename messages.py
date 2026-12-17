@@ -103,28 +103,31 @@ class EmojiRenderer:
             except OSError:
                 pass
 
-    def render(self, emoji):
-        """Return (width, [(x, y, r, g, b), ...]) for one emoji."""
-        if emoji not in self.cache:
+    def render(self, emoji, height=None):
+        """Return (width, [(x, y, r, g, b), ...]) for one emoji, `height`
+        pixels tall (default: the renderer's height)."""
+        height = height or self.height
+        key = (emoji, height)
+        if key not in self.cache:
             try:
-                self.cache[emoji] = self._render(emoji) if self.font else self._box()
+                self.cache[key] = self._render(emoji, height) if self.font else self._box(height)
             except Exception as e:  # a broken glyph must not stop the clock
                 print(f"Could not draw {emoji!r}: {e}", file=sys.stderr)
-                self.cache[emoji] = self._box()
-        return self.cache[emoji]
+                self.cache[key] = self._box(height)
+        return self.cache[key]
 
-    def _render(self, emoji):
+    def _render(self, emoji, height):
         Image = self._Image
         img = Image.new("RGBA", (160 * len(emoji), 180))
         self._ImageDraw.Draw(img).text((10, 10), emoji, font=self.font, embedded_color=True)
         bbox = img.getbbox()
         if not bbox:
-            return self._box()
+            return self._box(height)
         img = img.crop(bbox)
-        w = max(1, round(img.width * self.height / img.height))
-        img = img.resize((w, self.height), Image.LANCZOS)
+        w = max(1, round(img.width * height / img.height))
+        img = img.resize((w, height), Image.LANCZOS)
         pixels = []
-        for y in range(self.height):
+        for y in range(height):
             for x in range(w):
                 r, g, b, a = img.getpixel((x, y))
                 if a >= 96:
@@ -132,8 +135,8 @@ class EmojiRenderer:
                     pixels.append((x, y, int(r * f), int(g * f), int(b * f)))
         return w, pixels
 
-    def _box(self):
-        s = self.height
+    def _box(self, height):
+        s = height
         pixels = [(x, y, 160, 160, 160) for y in range(s) for x in range(s)
                   if x in (0, s - 1) or y in (0, s - 1)]
         return s, pixels
