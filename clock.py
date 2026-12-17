@@ -65,6 +65,8 @@ def parse_args():
                    help=f"how fast long messages scroll, pixels per second (default {messages.SCROLL_SPEED})")
     p.add_argument("--message-seconds", type=float, default=15,
                    help="default time a message is shown, 0 = until replaced (default 15)")
+    p.add_argument("--gif-brightness", type=int, default=30,
+                   help="brightness while a GIF plays, 1-100 (default 30)")
     p.add_argument("--gif-seconds", type=float, default=10,
                    help="default time a GIF plays, 0 = until stopped (default 10)")
     p.add_argument("--font-dir", default=os.environ.get("LEDCLOCK_FONT_DIR", "/opt/rpi-rgb-led-matrix/fonts"),
@@ -224,11 +226,16 @@ def main():
 
     last = None
     message = gif = None
+    brightness = args.brightness
     while running:
         t = time.monotonic()
         if api:
             # A GIF takes over the whole panel; messages wait until it ends.
             gif = advance(gif, api.gifs, t)
+            # GIFs fill the whole panel, so they get their own (lower) brightness.
+            wanted = args.gif_brightness if gif else args.brightness
+            if wanted != brightness:
+                matrix.brightness = brightness = wanted
             if gif:
                 if gif.draw(canvas, t):
                     canvas = matrix.SwapOnVSync(canvas)
