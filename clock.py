@@ -18,6 +18,7 @@ import time
 
 from rgbmatrix import RGBMatrix, RGBMatrixOptions, graphics
 
+import messages
 from messages import EmojiRenderer, Message, text_width
 
 # Fonts from rpi-rgb-led-matrix/fonts, largest first. The clock picks the
@@ -60,6 +61,8 @@ def parse_args():
     p.add_argument("--api-host", default="0.0.0.0", help="address the API listens on (default all)")
     p.add_argument("--message-color", type=parse_color, default="255,255,255",
                    help="default colour for messages, r,g,b")
+    p.add_argument("--scroll-speed", type=float, default=messages.SCROLL_SPEED,
+                   help=f"how fast long messages scroll, pixels per second (default {messages.SCROLL_SPEED})")
     p.add_argument("--message-seconds", type=float, default=15,
                    help="default time a message is shown, 0 = until replaced (default 15)")
     p.add_argument("--gif-seconds", type=float, default=10,
@@ -161,6 +164,7 @@ class Layout:
 
 def main():
     args = parse_args()
+    messages.SCROLL_SPEED = max(1.0, args.scroll_speed)
 
     # Load fonts before creating the matrix: afterwards the process runs as
     # 'daemon' and may no longer be able to read the font folder.

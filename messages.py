@@ -12,7 +12,7 @@ EMOJI_FONT_PATHS = [
     os.environ.get("LEDCLOCK_EMOJI_FONT", ""),
     "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
 ]
-SCROLL_SPEED = 24  # pixels per second
+SCROLL_SPEED = 42  # pixels per second (--scroll-speed)
 EMOJI_GAP = 1      # pixels after each emoji
 
 

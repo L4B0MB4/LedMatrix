@@ -56,7 +56,7 @@ sudo systemctl restart ledclock
 - `--time-color 255,140,0`
 - `--time-format`: [strftime](https://docs.python.org/3/library/time.html#time.strftime) codes, e.g. `--time-format %I:%M%p` for 12-hour time. If it does not fit next to the icon, `--short-time-format` (`%H:%M`) is used.
 - `--slowdown 2`: raise to 3 or 4 if the picture flickers or shows random pixels.
-- `--api-port 8080` (`0` turns the API off), `--message-color 255,255,255`, `--message-seconds 15`, `--gif-seconds 10`
+- `--api-port 8080` (`0` turns the API off), `--message-color 255,255,255`, `--message-seconds 15`, `--scroll-speed 42` (pixels per second), `--gif-seconds 10`
 
 ## Sending messages
 
