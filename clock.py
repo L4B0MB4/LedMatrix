@@ -233,11 +233,12 @@ def main():
                 message, last = new, None
 
         time_text = time.strftime(layout.time_fmt, time.localtime())
-        if message or time_text != last:  # messages may scroll, so redraw every frame
-            last = time_text
+        icon_on = api.icon_visible if api else True  # switched through POST /icon
+        if message or (time_text, icon_on) != last:  # messages may scroll, so redraw every frame
+            last = (time_text, icon_on)
             canvas.Clear()
             graphics.DrawText(canvas, layout.time_font, layout.time_x, layout.time_y, time_color, time_text)
-            for x, y, r, g, b in layout.icon_pixels:
+            for x, y, r, g, b in layout.icon_pixels if icon_on else ():
                 canvas.SetPixel(x, y, r, g, b)
             if message:
                 message.draw(canvas, t)

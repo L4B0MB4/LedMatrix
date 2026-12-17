@@ -122,6 +122,31 @@ panel when it arrives, so a large GIF takes a few seconds before it starts;
 only the first 300 frames are used. Small pixel-art GIFs are scaled up without
 blurring.
 
+## Turning the icon on and off
+
+`POST /icon` shows or hides the top-right emoji. The body is `on` or `off`
+(or `{"visible": true}`); `GET /icon` tells you the current state. The web
+page has *On* / *Off* buttons. After a restart the icon starts shown.
+
+```bash
+curl -X POST http://<pi-name>:8080/icon -d off
+```
+
+### With HeadphoneDetector (InEarTracking)
+
+[HeadphoneDetector](https://github.com/L4B0MB4/InEarTracking) watches your
+webcam and can run a command whenever its result changes. `/icon` understands
+its states directly: `both`, `left` and `right` show the 🎧, `none` and
+`no face` hide it. Use the helper `tools\led-icon.bat`, which takes care of
+the quoting (`no face` has a space). On the PC, in the HeadphoneDetector folder:
+
+```powershell
+.\hd.bat run --no-preview --on-change "C:\path\to\LedMatrix\tools\led-icon.bat {state}"
+```
+
+The helper talks to `http://k8host:8080`; set `LEDCLOCK_URL` if your Pi has
+another name. When the detector stops, the icon keeps its last state.
+
 ## Security
 
 The API has no password: anyone on your home network can send messages and

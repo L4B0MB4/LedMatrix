@@ -9,6 +9,10 @@
                     file itself; query parameters: seconds (0 = until stopped
                     or replaced), fit = contain | cover | stretch
   DELETE /gif       stop the current and queued GIFs
+  POST   /icon      turn the top-right icon on or off. Body: on/off, or a
+                    HeadphoneDetector state (both/left/right = on,
+                    none/no face = off), or JSON {"visible": true}
+  GET    /icon      {"visible": true|false}
 """
 
 import json
@@ -23,6 +27,10 @@ MAX_TEXT = 200
 MAX_SECONDS = 600
 MAX_BODY = 8192
 MAX_GIF_BODY = 10 * 1024 * 1024
+
+# Words /icon understands, including HeadphoneDetector's --on-change states.
+ICON_ON = {"on", "true", "1", "show", "both", "left", "right"}
+ICON_OFF = {"off", "false", "0", "hide", "none", "no face", "noface"}
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -70,6 +78,10 @@ PAGE = """<!doctype html>
   <div class="row"><button>Play</button><button type="button" id="stopgif" class="secondary">Stop</button></div>
 </form>
 
+<h2>Icon</h2>
+<div class="row"><button type="button" id="iconon">On</button><button type="button" id="iconoff" class="secondary">Off</button>
+  <span class="hint" id="iconstate"></span></div>
+
 <div id="status"></div>
 <script>
   const $ = id => document.getElementById(id);
@@ -89,6 +101,14 @@ PAGE = """<!doctype html>
     $('status').textContent = 'Uploading and converting…';
     call('POST', `/gif?seconds=${+$('gifseconds').value}&fit=${$('fit').value}`, f, f.type || 'image/gif'); };
   $('stopgif').onclick = () => call('DELETE', '/gif');
+  async function icon(state) {
+    if (state) await call('POST', '/icon', state, 'text/plain');
+    try { const j = await (await fetch('/icon')).json();
+          $('iconstate').textContent = j.visible ? 'shown now' : 'hidden now'; } catch (e) {}
+  }
+  $('iconon').onclick = () => icon('on');
+  $('iconoff').onclick = () => icon('off');
+  icon();
 </script>
 </body></html>
 """
@@ -158,7 +178,8 @@ class Api:
     for input they cannot use."""
 
     def __init__(self, host, port, prepare_message, prepare_gif,
-                 default_color, default_seconds, default_gif_seconds):
+                 default_color, default_seconds, default_gif_seconds, icon_visible=True):
+        self.icon_visible = icon_visible  # read by the display loop
         self.messages = Slot(20)
         self.gifs = Slot(3)
         self.prepare_message = prepare_message
@@ -173,6 +194,25 @@ class Api:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         host, port = self.server.server_address[:2]
         print(f"API listening on http://{host}:{port}/", file=sys.stderr)
+
+    @staticmethod
+    def _parse_icon(content_type, body):
+        if content_type.startswith("application/json"):
+            try:
+                data = json.loads(body)
+            except json.JSONDecodeError as e:
+                raise BadRequest(f"invalid JSON: {e}")
+            if isinstance(data, dict) and isinstance(data.get("visible"), bool):
+                return data["visible"]
+            word = data.get("state", "") if isinstance(data, dict) else data
+        else:
+            word = body
+        word = " ".join(str(word).strip().strip('"\'').lower().split())
+        if word in ICON_ON:
+            return True
+        if word in ICON_OFF:
+            return False
+        raise BadRequest("send on/off, both/left/right/none/no face, or {\"visible\": true|false}")
 
     def _parse_message(self, content_type, body):
         if content_type.startswith("application/json"):
@@ -213,6 +253,8 @@ class Api:
                 return self.rfile.read(length)
 
             def do_GET(self):
+                if urlsplit(self.path).path == "/icon":
+                    return self._send(200, {"visible": api.icon_visible})
                 if urlsplit(self.path).path in ("/", "/index.html"):
                     page = (PAGE.replace("__SECONDS__", f"{api.default_seconds:g}")
                                 .replace("__GIF_SECONDS__", f"{api.default_gif_seconds:g}"))
@@ -257,6 +299,18 @@ class Api:
                     status = f"{frames} frame{'s' if frames != 1 else ''}, " + (
                         f"queued, {waiting} waiting" if waiting > 1 else "playing soon")
                     return self._send(202, {"status": status.capitalize()})
+
+                if url.path == "/icon":
+                    body = self._body(MAX_BODY)
+                    if body is None:
+                        return
+                    try:
+                        api.icon_visible = api._parse_icon(self.headers.get("Content-Type", ""),
+                                                           body.decode("utf-8", errors="replace"))
+                    except ValueError as e:
+                        return self._send(400, {"error": str(e)})
+                    return self._send(200, {"status": "Icon on" if api.icon_visible else "Icon off",
+                                            "visible": api.icon_visible})
 
                 self._send(404, {"error": "not found"})
 
