@@ -51,9 +51,9 @@ def parse_args():
                    help="used when the time format does not fit next to the icon (default %%H:%%M)")
     p.add_argument("--icon", default="🎧",
                    help="emoji in the top-right corner, or 'none' (default 🎧)")
-    p.add_argument("--icon-off-delay", type=float, default=10,
+    p.add_argument("--icon-off-delay", type=float, default=5,
                    help="seconds HeadphoneDetector must report none/no face before the "
-                        "icon goes off (default 10)")
+                        "icon goes off (default 5)")
     p.add_argument("--time-color", type=parse_color, default="255,140,0", help="r,g,b")
     p.add_argument("--api-port", type=int, default=8080,
                    help="port for the message API and web page, 0 to turn it off (default 8080)")

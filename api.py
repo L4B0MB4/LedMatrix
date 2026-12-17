@@ -179,7 +179,7 @@ class IconSwitch:
     without an 'on' in between, so short detection dropouts don't make it
     blink. Plain 'off' hides it at once."""
 
-    def __init__(self, visible=True, off_delay=10.0):
+    def __init__(self, visible=True, off_delay=5.0):
         self.lock = threading.Lock()
         self.visible = visible
         self.off_delay = off_delay
@@ -211,7 +211,7 @@ class Api:
     for input they cannot use."""
 
     def __init__(self, host, port, prepare_message, prepare_gif,
-                 default_color, default_seconds, default_gif_seconds, icon_off_delay=10.0):
+                 default_color, default_seconds, default_gif_seconds, icon_off_delay=5.0):
         self.icon = IconSwitch(True, icon_off_delay)  # read by the display loop
         self.messages = Slot(20)
         self.gifs = Slot(3)
