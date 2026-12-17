@@ -3,7 +3,7 @@
 
 Layout: the time in the top-left corner, an emoji (🎧 by default) as tall as the
 digits in the top-right corner, and below them an area for messages (text and emojis) sent through a
-small HTTP API (see api.py).
+small HTTP API (see api.py). GIFs sent through the API play full-screen.
 
 Uses the hzeller/rpi-rgb-led-matrix Python bindings. Run as root (the
 systemd service does this); the library drops to the 'daemon' user after
@@ -59,6 +59,8 @@ def parse_args():
                    help="default colour for messages, r,g,b")
     p.add_argument("--message-seconds", type=float, default=15,
                    help="default time a message is shown, 0 = until replaced (default 15)")
+    p.add_argument("--gif-seconds", type=float, default=10,
+                   help="default time a GIF plays, 0 = until stopped (default 10)")
     p.add_argument("--font-dir", default=os.environ.get("LEDCLOCK_FONT_DIR", "/opt/rpi-rgb-led-matrix/fonts"),
                    help="folder with the .bdf fonts")
     return p.parse_args()
@@ -138,9 +140,9 @@ class Layout:
         self.emoji_h = max(5, min(self.area_h - 2, round(self.msg_font.height * 0.8)))
 
     def place_icon(self, cols, emojis):
-        """The icon as tall as the clock digits and level with them,
-        ICON_GAP columns after the seconds (smaller if the panel is too
-        narrow for that)."""
+        """The icon as tall as the clock digits and level with them, centred
+        in the space right of the time (at least ICON_GAP columns away; smaller
+        if the panel is too narrow for that)."""
         if not self.icon:
             return
         x = self.time_end + ICON_GAP
@@ -150,6 +152,7 @@ class Layout:
             if w <= cols - x:
                 break
         y = top + (height - h) // 2
+        x = max(x, self.time_end + (cols - self.time_end - w) // 2)
         self.icon_pixels = [(x + px, y + py, r, g, b) for px, py, r, g, b in pixels]
 
 
@@ -168,12 +171,17 @@ def main():
 
     api = None
     if args.api_port:
-        def prepare(text, color, seconds):
+        def prepare_message(text, color, seconds):
             return Message(text, color, seconds, layout.msg_font, emojis,
                            args.cols, layout.area_top, layout.area_h)
 
+        def prepare_gif(data, fit, seconds):
+            return Animation(data, args.cols, args.rows, fit, seconds)
+
+        from animation import Animation
         from api import Api
-        api = Api(args.api_host, args.api_port, prepare, args.message_color, args.message_seconds)
+        api = Api(args.api_host, args.api_port, prepare_message, prepare_gif,
+                  args.message_color, args.message_seconds, args.gif_seconds)
 
     options = RGBMatrixOptions()
     options.rows = args.rows
@@ -197,18 +205,32 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
+    def advance(current, slot, t):
+        """Next thing to show from `slot`: keep `current` unless it was
+        cleared, has run its time, or is kept forever and something waits."""
+        if slot.clear.is_set():
+            slot.clear.clear()
+            current = None
+        if current is None or current.done(t) or (current.forever and slot.has_waiting()):
+            current = slot.next()
+        return current
+
     last = None
-    message = None
+    message = gif = None
     while running:
         t = time.monotonic()
         if api:
-            if api.clear.is_set():
-                api.clear.clear()
-                message, last = None, None
-            if message is None or message.done(t) or (message.forever and api.has_waiting()):
-                if message is not None:
-                    message, last = None, None
-                message = api.next_message()
+            # A GIF takes over the whole panel; messages wait until it ends.
+            gif = advance(gif, api.gifs, t)
+            if gif:
+                if gif.draw(canvas, t):
+                    canvas = matrix.SwapOnVSync(canvas)
+                last = None  # redraw the clock when the GIF ends
+                time.sleep(0.005)
+                continue
+            new = advance(message, api.messages, t)
+            if new is not message:
+                message, last = new, None
 
         time_text = time.strftime(layout.time_fmt, time.localtime())
         if message or time_text != last:  # messages may scroll, so redraw every frame

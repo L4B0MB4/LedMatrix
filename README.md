@@ -52,11 +52,11 @@ sudo systemctl restart ledclock
 
 - Panel size: `--cols 64 --rows 32` (change for 32x32, 64x64 and so on). Fonts are picked automatically to fit.
 - `--brightness 1-100`
-- `--icon 🎧` (default): the emoji in the top-right corner, as tall as the clock digits, two columns after the seconds. Any emoji works; `--icon none` hides it.
+- `--icon 🎧` (default): the emoji in the top-right corner, as tall as the clock digits and centred in the space right of the time. Any emoji works; `--icon none` hides it.
 - `--time-color 255,140,0`
 - `--time-format`: [strftime](https://docs.python.org/3/library/time.html#time.strftime) codes, e.g. `--time-format %I:%M%p` for 12-hour time. If it does not fit next to the icon, `--short-time-format` (`%H:%M`) is used.
 - `--slowdown 2`: raise to 3 or 4 if the picture flickers or shows random pixels.
-- `--api-port 8080` (`0` turns the message API off), `--message-color 255,255,255`, `--message-seconds 15`
+- `--api-port 8080` (`0` turns the API off), `--message-color 255,255,255`, `--message-seconds 15`, `--gif-seconds 10`
 
 ## Sending messages
 
@@ -93,8 +93,39 @@ Invoke-RestMethod -Method Post -Uri http://<pi-name>:8080/message -ContentType '
 | `seconds` | `--message-seconds` (15)  | 0–600; 0 keeps it until the next message; scrolling text finishes its pass |
 
 Emojis come from the Noto Color Emoji font and are scaled down to fit the
-panel, so detailed ones get blurry. The API has no password: anyone on your home
-network can send messages. Do not forward port 8080 to the internet.
+panel, so detailed ones get blurry.
+
+## Playing GIFs
+
+A GIF sent to `/gif` plays full-screen, looping, for the given number of
+seconds; then the clock and any message come back. On the web page, pick a file
+under *GIF* and press *Play*. Animated WebP and still images (PNG, JPEG) work too.
+
+```bash
+curl -X POST 'http://<pi-name>:8080/gif?seconds=20&fit=cover' \
+     -H 'Content-Type: image/gif' --data-binary @party.gif
+
+curl -X DELETE http://<pi-name>:8080/gif           # stop it now
+```
+
+```powershell
+Invoke-RestMethod -Method Post -Uri 'http://<pi-name>:8080/gif?seconds=20' -ContentType 'image/gif' -InFile party.gif
+```
+
+| Query     | Default               | Notes |
+|-----------|-----------------------|-------|
+| `seconds` | `--gif-seconds` (10)  | 0–600; 0 plays until stopped or another GIF arrives |
+| `fit`     | `contain`             | `contain` shows the whole picture with black bars, `cover` fills the panel and crops, `stretch` distorts to fill |
+
+The body is the file itself (up to 10 MB). The Pi scales every frame to the
+panel when it arrives, so a large GIF takes a few seconds before it starts;
+only the first 300 frames are used. Small pixel-art GIFs are scaled up without
+blurring.
+
+## Security
+
+The API has no password: anyone on your home network can send messages and
+GIFs. Do not forward port 8080 to the internet.
 
 ## Updating
 

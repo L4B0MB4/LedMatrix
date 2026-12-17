@@ -1,10 +1,14 @@
-"""Small HTTP API for sending messages to the clock.
+"""Small HTTP API for the clock.
 
-  GET    /          web page with a form to send a message
-  POST   /message   show a message. JSON {"text": "...", "color": "#ff8800",
-                    "seconds": 15}, or a plain-text body with just the text.
-                    seconds 0 keeps the message until the next one arrives
+  GET    /          web page to send messages and GIFs
+  POST   /message   show a message below the time. JSON {"text": "...",
+                    "color": "#ff8800", "seconds": 15}, or a plain-text body
+                    with just the text. seconds 0 keeps it until the next one
   DELETE /message   drop the current and queued messages
+  POST   /gif       play a GIF (or other image) full-screen. The body is the
+                    file itself; query parameters: seconds (0 = until stopped
+                    or replaced), fit = contain | cover | stretch
+  DELETE /gif       stop the current and queued GIFs
 """
 
 import json
@@ -13,11 +17,12 @@ import re
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 MAX_TEXT = 200
 MAX_SECONDS = 600
-MAX_QUEUE = 20
 MAX_BODY = 8192
+MAX_GIF_BODY = 10 * 1024 * 1024
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -27,39 +32,63 @@ PAGE = """<!doctype html>
   :root { color-scheme: dark; }
   body { font: 16px system-ui, sans-serif; max-width: 28rem; margin: 2rem auto; padding: 0 1rem;
          background: #111; color: #eee; }
-  input, button { font: inherit; padding: .6rem; border-radius: .4rem; border: 1px solid #444;
-                  background: #222; color: #eee; }
-  #text { width: 100%; box-sizing: border-box; }
+  h2 { margin-top: 2rem; font-size: 1.2rem; }
+  input, button, select { font: inherit; padding: .6rem; border-radius: .4rem; border: 1px solid #444;
+                          background: #222; color: #eee; }
+  #text, #gif { width: 100%; box-sizing: border-box; }
   .row { display: flex; gap: .75rem; margin-top: .75rem; align-items: center; flex-wrap: wrap; }
   button { background: #e88a00; border: 0; color: #111; font-weight: 600; cursor: pointer; }
-  #clear { background: #333; color: #eee; }
-  #status { margin-top: 1rem; color: #aaa; min-height: 1.5em; }
+  button.secondary { background: #333; color: #eee; }
+  .hint { color: #888; }
+  #status { margin-top: 1.5rem; color: #aaa; min-height: 1.5em; }
 </style></head>
 <body>
 <h1>LED clock</h1>
+
+<h2>Message</h2>
 <form id="form">
   <input id="text" maxlength="200" placeholder="Text and emojis, e.g. Dinner! &#x1F35D;" required autofocus>
   <div class="row">
     <label>Colour <input id="color" type="color" value="#ffffff"></label>
     <label>Seconds <input id="seconds" type="number" min="0" max="600" value="__SECONDS__" style="width:5rem"></label>
-    <span style="color:#888">0 = keep it</span>
+    <span class="hint">0 = keep it</span>
   </div>
-  <div class="row"><button>Show</button><button type="button" id="clear">Clear</button></div>
+  <div class="row"><button>Show</button><button type="button" id="clear" class="secondary">Clear</button></div>
 </form>
+
+<h2>GIF</h2>
+<form id="gifform">
+  <input id="gif" type="file" accept="image/gif,image/webp,image/png,image/jpeg" required>
+  <div class="row">
+    <label>Seconds <input id="gifseconds" type="number" min="0" max="600" value="__GIF_SECONDS__" style="width:5rem"></label>
+    <label>Fit <select id="fit">
+      <option value="contain">whole picture</option>
+      <option value="cover">fill the panel</option>
+      <option value="stretch">stretch</option>
+    </select></label>
+  </div>
+  <div class="row"><button>Play</button><button type="button" id="stopgif" class="secondary">Stop</button></div>
+</form>
+
 <div id="status"></div>
 <script>
   const $ = id => document.getElementById(id);
-  async function send(method, body) {
+  async function call(method, url, body, type) {
     try {
-      const r = await fetch('/message', { method, headers: { 'Content-Type': 'application/json' },
-                                          body: body && JSON.stringify(body) });
+      const r = await fetch(url, { method, body, headers: body ? { 'Content-Type': type } : {} });
       const j = await r.json();
       $('status').textContent = r.ok ? j.status : (j.error || r.status);
     } catch (e) { $('status').textContent = 'Error: ' + e; }
   }
   $('form').onsubmit = e => { e.preventDefault();
-    send('POST', { text: $('text').value, color: $('color').value, seconds: +$('seconds').value }); };
-  $('clear').onclick = () => send('DELETE');
+    call('POST', '/message', JSON.stringify({ text: $('text').value, color: $('color').value,
+                                              seconds: +$('seconds').value }), 'application/json'); };
+  $('clear').onclick = () => call('DELETE', '/message');
+  $('gifform').onsubmit = e => { e.preventDefault();
+    const f = $('gif').files[0]; if (!f) return;
+    $('status').textContent = 'Uploading and converting…';
+    call('POST', `/gif?seconds=${+$('gifseconds').value}&fit=${$('fit').value}`, f, f.type || 'image/gif'); };
+  $('stopgif').onclick = () => call('DELETE', '/gif');
 </script>
 </body></html>
 """
@@ -86,34 +115,66 @@ def parse_color(value, default):
     return tuple(rgb)
 
 
-class Api:
-    """Runs the HTTP server in a background thread. `prepare(text, color,
-    seconds)` turns a request into something the display loop can show."""
+def parse_seconds(value, default):
+    if value is None:
+        return float(default)
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            raise BadRequest("seconds must be a number")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= MAX_SECONDS:
+        raise BadRequest(f"seconds must be between 0 (keep) and {MAX_SECONDS}")
+    return float(value)
 
-    def __init__(self, host, port, prepare, default_color, default_seconds):
-        self.queue = queue.Queue(maxsize=MAX_QUEUE)
+
+class Slot:
+    """A queue of things to show, plus a flag to drop the current one."""
+
+    def __init__(self, maxsize):
+        self.queue = queue.Queue(maxsize=maxsize)
         self.clear = threading.Event()
-        self.prepare = prepare
+
+    def has_waiting(self):
+        return not self.queue.empty()
+
+    def next(self):
+        try:
+            return self.queue.get_nowait()
+        except queue.Empty:
+            return None
+
+    def clear_all(self):
+        while self.next() is not None:
+            pass
+        self.clear.set()
+
+
+class Api:
+    """Runs the HTTP server in a background thread.
+
+    prepare_message(text, color, seconds) and prepare_gif(data, fit, seconds)
+    turn requests into objects the display loop shows; they raise ValueError
+    for input they cannot use."""
+
+    def __init__(self, host, port, prepare_message, prepare_gif,
+                 default_color, default_seconds, default_gif_seconds):
+        self.messages = Slot(20)
+        self.gifs = Slot(3)
+        self.prepare_message = prepare_message
+        self.prepare_gif = prepare_gif
         self.default_color = default_color
         self.default_seconds = default_seconds
+        self.default_gif_seconds = default_gif_seconds
         self.server = ThreadingHTTPServer((host, port), self._handler())
         self.server.daemon_threads = True
 
     def start(self):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         host, port = self.server.server_address[:2]
-        print(f"Message API listening on http://{host}:{port}/", file=sys.stderr)
+        print(f"API listening on http://{host}:{port}/", file=sys.stderr)
 
-    def has_waiting(self):
-        return not self.queue.empty()
-
-    def next_message(self):
-        try:
-            return self.queue.get_nowait()
-        except queue.Empty:
-            return None
-
-    def _parse(self, content_type, body):
+    def _parse_message(self, content_type, body):
         if content_type.startswith("application/json"):
             try:
                 data = json.loads(body)
@@ -130,10 +191,7 @@ class Api:
         if len(text) > MAX_TEXT:
             raise BadRequest(f"text is longer than {MAX_TEXT} characters")
         color = parse_color(data.get("color"), self.default_color)
-        seconds = data.get("seconds", self.default_seconds)
-        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= MAX_SECONDS:
-            raise BadRequest(f"seconds must be between 0 (keep) and {MAX_SECONDS}")
-        return text, color, float(seconds)
+        return text, color, parse_seconds(data.get("seconds"), self.default_seconds)
 
     def _handler(self):
         api = self
@@ -147,37 +205,69 @@ class Api:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _body(self, limit):
+                length = int(self.headers.get("Content-Length") or 0)
+                if length > limit:
+                    self._send(413, {"error": f"body larger than {limit // 1024} KB"})
+                    return None
+                return self.rfile.read(length)
+
             def do_GET(self):
-                if self.path in ("/", "/index.html"):
-                    page = PAGE.replace("__SECONDS__", str(int(api.default_seconds)))
+                if urlsplit(self.path).path in ("/", "/index.html"):
+                    page = (PAGE.replace("__SECONDS__", f"{api.default_seconds:g}")
+                                .replace("__GIF_SECONDS__", f"{api.default_gif_seconds:g}"))
                     self._send(200, page, "text/html; charset=utf-8")
                 else:
                     self._send(404, {"error": "not found"})
 
             def do_POST(self):
-                if self.path != "/message":
-                    return self._send(404, {"error": "not found"})
-                length = int(self.headers.get("Content-Length") or 0)
-                if length > MAX_BODY:
-                    return self._send(413, {"error": "body too large"})
-                body = self.rfile.read(length).decode("utf-8", errors="replace")
-                try:
-                    text, color, seconds = api._parse(self.headers.get("Content-Type", ""), body)
-                    item = api.prepare(text, color, seconds)
-                    api.queue.put_nowait(item)
-                except BadRequest as e:
-                    return self._send(400, {"error": str(e)})
-                except queue.Full:
-                    return self._send(503, {"error": "too many messages waiting"})
-                waiting = api.queue.qsize()
-                self._send(202, {"status": f"Queued, {waiting} waiting" if waiting > 1 else "Showing soon"})
+                url = urlsplit(self.path)
+                if url.path == "/message":
+                    body = self._body(MAX_BODY)
+                    if body is None:
+                        return
+                    try:
+                        text, color, seconds = api._parse_message(
+                            self.headers.get("Content-Type", ""), body.decode("utf-8", errors="replace"))
+                        api.messages.queue.put_nowait(api.prepare_message(text, color, seconds))
+                    except ValueError as e:
+                        return self._send(400, {"error": str(e)})
+                    except queue.Full:
+                        return self._send(503, {"error": "too many messages waiting"})
+                    waiting = api.messages.queue.qsize()
+                    return self._send(202, {"status": f"Queued, {waiting} waiting" if waiting > 1 else "Showing soon"})
+
+                if url.path == "/gif":
+                    body = self._body(MAX_GIF_BODY)
+                    if body is None:
+                        return
+                    if not body:
+                        return self._send(400, {"error": "send the GIF file as the request body"})
+                    query = {k: v[-1] for k, v in parse_qs(url.query).items()}
+                    try:
+                        seconds = parse_seconds(query.get("seconds"), api.default_gif_seconds)
+                        anim = api.prepare_gif(body, query.get("fit", "contain"), seconds)
+                        api.gifs.queue.put_nowait(anim)
+                    except ValueError as e:
+                        return self._send(400, {"error": str(e)})
+                    except queue.Full:
+                        return self._send(503, {"error": "too many GIFs waiting"})
+                    frames = len(anim.frames)
+                    waiting = api.gifs.queue.qsize()
+                    status = f"{frames} frame{'s' if frames != 1 else ''}, " + (
+                        f"queued, {waiting} waiting" if waiting > 1 else "playing soon")
+                    return self._send(202, {"status": status.capitalize()})
+
+                self._send(404, {"error": "not found"})
 
             def do_DELETE(self):
-                if self.path != "/message":
-                    return self._send(404, {"error": "not found"})
-                while api.next_message() is not None:
-                    pass
-                api.clear.set()
-                self._send(200, {"status": "Cleared"})
+                path = urlsplit(self.path).path
+                if path == "/message":
+                    api.messages.clear_all()
+                    return self._send(200, {"status": "Cleared"})
+                if path == "/gif":
+                    api.gifs.clear_all()
+                    return self._send(200, {"status": "Stopped"})
+                self._send(404, {"error": "not found"})
 
         return Handler
