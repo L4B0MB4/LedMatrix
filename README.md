@@ -144,6 +144,12 @@ the quoting (`no face` has a space). On the PC, in the HeadphoneDetector folder:
 .\hd.bat run --no-preview --on-change "C:\path\to\LedMatrix\tools\led-icon.bat {state}"
 ```
 
+The 🎧 comes on as soon as an earbud is seen, but only goes off after the
+detector has reported `none` / `no face` for 10 seconds without a break, so
+short detection dropouts don't make it blink. Change that with
+`--icon-off-delay` in `clock.env`. Plain `off` (and the *Off* button) still
+switch it off at once.
+
 The helper talks to `http://k8host:8080`; set `LEDCLOCK_URL` if your Pi has
 another name. When the detector stops, the icon keeps its last state.
 

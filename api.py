@@ -11,8 +11,8 @@
   DELETE /gif       stop the current and queued GIFs
   POST   /icon      turn the top-right icon on or off. Body: on/off, or a
                     HeadphoneDetector state (both/left/right = on,
-                    none/no face = off), or JSON {"visible": true}
-  GET    /icon      {"visible": true|false}
+                    none/no face = off after a delay), or JSON {"visible": true}
+  GET    /icon      {"visible": true|false, "turning_off": true|false}
 """
 
 import json
@@ -20,6 +20,7 @@ import queue
 import re
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -29,8 +30,10 @@ MAX_BODY = 8192
 MAX_GIF_BODY = 10 * 1024 * 1024
 
 # Words /icon understands, including HeadphoneDetector's --on-change states.
+# The detector's "off" states only take effect after a delay (see IconSwitch).
 ICON_ON = {"on", "true", "1", "show", "both", "left", "right"}
-ICON_OFF = {"off", "false", "0", "hide", "none", "no face", "noface"}
+ICON_OFF = {"off", "false", "0", "hide"}
+ICON_OFF_DELAYED = {"none", "no face", "noface"}
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -170,6 +173,36 @@ class Slot:
         self.clear.set()
 
 
+class IconSwitch:
+    """Whether the top-right icon is shown. 'On' works at once. A delayed
+    'off' (from the detector) only hides the icon after `off_delay` seconds
+    without an 'on' in between, so short detection dropouts don't make it
+    blink. Plain 'off' hides it at once."""
+
+    def __init__(self, visible=True, off_delay=10.0):
+        self.lock = threading.Lock()
+        self.visible = visible
+        self.off_delay = off_delay
+        self.off_since = None  # when a delayed 'off' started counting down
+
+    def set(self, on, delayed, now):
+        with self.lock:
+            if on or not delayed:
+                self.visible, self.off_since = on, None
+            elif self.visible and self.off_since is None:
+                self.off_since = now
+
+    def shown(self, now):
+        with self.lock:
+            if self.off_since is not None and now - self.off_since >= self.off_delay:
+                self.visible, self.off_since = False, None
+            return self.visible
+
+    def seconds_left(self, now):
+        with self.lock:
+            return None if self.off_since is None else max(0.0, self.off_delay - (now - self.off_since))
+
+
 class Api:
     """Runs the HTTP server in a background thread.
 
@@ -178,8 +211,8 @@ class Api:
     for input they cannot use."""
 
     def __init__(self, host, port, prepare_message, prepare_gif,
-                 default_color, default_seconds, default_gif_seconds, icon_visible=True):
-        self.icon_visible = icon_visible  # read by the display loop
+                 default_color, default_seconds, default_gif_seconds, icon_off_delay=10.0):
+        self.icon = IconSwitch(True, icon_off_delay)  # read by the display loop
         self.messages = Slot(20)
         self.gifs = Slot(3)
         self.prepare_message = prepare_message
@@ -203,15 +236,17 @@ class Api:
             except json.JSONDecodeError as e:
                 raise BadRequest(f"invalid JSON: {e}")
             if isinstance(data, dict) and isinstance(data.get("visible"), bool):
-                return data["visible"]
+                return data["visible"], False
             word = data.get("state", "") if isinstance(data, dict) else data
         else:
             word = body
         word = " ".join(str(word).strip().strip('"\'').lower().split())
         if word in ICON_ON:
-            return True
+            return True, False
         if word in ICON_OFF:
-            return False
+            return False, False
+        if word in ICON_OFF_DELAYED:
+            return False, True
         raise BadRequest("send on/off, both/left/right/none/no face, or {\"visible\": true|false}")
 
     def _parse_message(self, content_type, body):
@@ -254,7 +289,9 @@ class Api:
 
             def do_GET(self):
                 if urlsplit(self.path).path == "/icon":
-                    return self._send(200, {"visible": api.icon_visible})
+                    now = time.monotonic()
+                    return self._send(200, {"visible": api.icon.shown(now),
+                                            "turning_off": api.icon.seconds_left(now) is not None})
                 if urlsplit(self.path).path in ("/", "/index.html"):
                     page = (PAGE.replace("__SECONDS__", f"{api.default_seconds:g}")
                                 .replace("__GIF_SECONDS__", f"{api.default_gif_seconds:g}"))
@@ -305,12 +342,16 @@ class Api:
                     if body is None:
                         return
                     try:
-                        api.icon_visible = api._parse_icon(self.headers.get("Content-Type", ""),
-                                                           body.decode("utf-8", errors="replace"))
+                        on, delayed = api._parse_icon(self.headers.get("Content-Type", ""),
+                                                      body.decode("utf-8", errors="replace"))
                     except ValueError as e:
                         return self._send(400, {"error": str(e)})
-                    return self._send(200, {"status": "Icon on" if api.icon_visible else "Icon off",
-                                            "visible": api.icon_visible})
+                    now = time.monotonic()
+                    api.icon.set(on, delayed, now)
+                    visible, left = api.icon.shown(now), api.icon.seconds_left(now)
+                    status = ("Icon on" if left is None else f"Icon off in {left:.0f} s unless it comes back on") \
+                        if visible else "Icon off"
+                    return self._send(200, {"status": status, "visible": visible})
 
                 self._send(404, {"error": "not found"})
 

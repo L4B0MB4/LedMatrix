@@ -51,6 +51,9 @@ def parse_args():
                    help="used when the time format does not fit next to the icon (default %%H:%%M)")
     p.add_argument("--icon", default="🎧",
                    help="emoji in the top-right corner, or 'none' (default 🎧)")
+    p.add_argument("--icon-off-delay", type=float, default=10,
+                   help="seconds HeadphoneDetector must report none/no face before the "
+                        "icon goes off (default 10)")
     p.add_argument("--time-color", type=parse_color, default="255,140,0", help="r,g,b")
     p.add_argument("--api-port", type=int, default=8080,
                    help="port for the message API and web page, 0 to turn it off (default 8080)")
@@ -181,7 +184,7 @@ def main():
         from animation import Animation
         from api import Api
         api = Api(args.api_host, args.api_port, prepare_message, prepare_gif,
-                  args.message_color, args.message_seconds, args.gif_seconds)
+                  args.message_color, args.message_seconds, args.gif_seconds, args.icon_off_delay)
 
     options = RGBMatrixOptions()
     options.rows = args.rows
@@ -233,7 +236,7 @@ def main():
                 message, last = new, None
 
         time_text = time.strftime(layout.time_fmt, time.localtime())
-        icon_on = api.icon_visible if api else True  # switched through POST /icon
+        icon_on = api.icon.shown(t) if api else True  # switched through POST /icon
         if message or (time_text, icon_on) != last:  # messages may scroll, so redraw every frame
             last = (time_text, icon_on)
             canvas.Clear()
