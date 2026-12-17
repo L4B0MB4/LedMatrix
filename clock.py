@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Show the time on an RGB LED matrix (Adafruit RGB Matrix Bonnet), with a
-headphones icon or the date below it. Messages with text and emojis can be
-sent through a small HTTP API (see api.py); they take over the panel for a
-while and then the clock comes back.
+"""LED matrix clock (Adafruit RGB Matrix Bonnet).
+
+Layout: the time in the top-left corner, a headphones icon in the top-right
+corner, and below them an area for messages (text and emojis) sent through a
+small HTTP API (see api.py).
 
 Uses the hzeller/rpi-rgb-led-matrix Python bindings. Run as root (the
 systemd service does this); the library drops to the 'daemon' user after
@@ -20,13 +21,11 @@ from rgbmatrix import RGBMatrix, RGBMatrixOptions, graphics
 from messages import EmojiRenderer, Message, text_width
 
 # Fonts from rpi-rgb-led-matrix/fonts, largest first. The clock picks the
-# biggest one that fits the panel.
-TIME_FONTS = ["10x20", "9x18", "9x15", "8x13", "7x13B", "7x13", "6x13B", "6x10", "5x8", "5x7", "4x6"]
-DATE_FONTS = ["6x10", "6x9", "5x8", "5x7", "4x6"]
-GAP = 2  # pixels between the time line and the line below it
+# biggest one that fits.
+FONTS = ["10x20", "9x18", "9x15", "8x13", "7x13B", "7x13", "6x13B", "6x10", "5x8", "5x7", "4x6"]
+MARGIN = 1  # pixels kept free at the panel edges
 
-# Pixel art for --bottom headphones ('#' = lit), 6 pixels tall on a 32-row
-# panel and scaled up on taller ones.
+# Pixel art for the top-right icon ('#' = lit), scaled up on 64-row panels.
 HEADPHONES = [
     "..#####..",
     ".#.....#.",
@@ -46,7 +45,7 @@ def parse_color(text):
 
 
 def parse_args():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--rows", type=int, default=32, help="panel height in pixels (default 32)")
     p.add_argument("--cols", type=int, default=64, help="panel width in pixels (default 64)")
     p.add_argument("--brightness", type=int, default=60, help="1-100 (default 60)")
@@ -55,17 +54,12 @@ def parse_args():
     p.add_argument("--slowdown", type=int, default=2,
                    help="GPIO slowdown; raise it if the picture flickers or shows garbage (default 2)")
     p.add_argument("--time-format", default="%H:%M:%S",
-                   help="strftime format for the time line (default %%H:%%M:%%S)")
+                   help="strftime format for the time (default %%H:%%M:%%S)")
     p.add_argument("--short-time-format", default="%H:%M",
-                   help="used when the time format does not fit the panel (default %%H:%%M)")
-    p.add_argument("--date-format", default="%a %d.%m.%y",
-                   help="strftime format for the date line (default '%%a %%d.%%m.%%y')")
-    p.add_argument("--short-date-format", default="%d.%m.",
-                   help="used when the date format does not fit the panel (default %%d.%%m.)")
-    p.add_argument("--bottom", choices=["headphones", "date"], default="headphones",
-                   help="what to show below the time (default headphones)")
+                   help="used when the time format does not fit next to the icon (default %%H:%%M)")
+    p.add_argument("--icon", choices=["headphones", "none"], default="headphones",
+                   help="icon in the top-right corner (default headphones)")
     p.add_argument("--time-color", type=parse_color, default="255,140,0", help="r,g,b")
-    p.add_argument("--date-color", type=parse_color, default="0,120,255", help="r,g,b")
     p.add_argument("--icon-color", type=parse_color, default="0,120,255", help="r,g,b")
     p.add_argument("--api-port", type=int, default=8080,
                    help="port for the message API and web page, 0 to turn it off (default 8080)")
@@ -73,7 +67,7 @@ def parse_args():
     p.add_argument("--message-color", type=parse_color, default="255,255,255",
                    help="default colour for messages, r,g,b")
     p.add_argument("--message-seconds", type=float, default=15,
-                   help="default time a message is shown (default 15)")
+                   help="default time a message is shown, 0 = until replaced (default 15)")
     p.add_argument("--font-dir", default=os.environ.get("LEDCLOCK_FONT_DIR", "/opt/rpi-rgb-led-matrix/fonts"),
                    help="folder with the .bdf fonts")
     return p.parse_args()
@@ -92,15 +86,6 @@ def load_fonts(font_dir, names):
     return fonts
 
 
-def icon_scale(args):
-    """1 on a 32-row panel, 2 on a 64-row one; 0 if the icon does not fit."""
-    scale = max(1, args.rows // 32)
-    while scale and (len(HEADPHONES) * scale > args.rows // 2
-                     or len(HEADPHONES[0]) * scale > args.cols - 2):
-        scale -= 1
-    return scale
-
-
 def draw_icon(canvas, bitmap, x0, y0, scale, color):
     for y, row in enumerate(bitmap):
         for x, ch in enumerate(row):
@@ -110,58 +95,56 @@ def draw_icon(canvas, bitmap, x0, y0, scale, color):
                         canvas.SetPixel(x0 + x * scale + dx, y0 + y * scale + dy, *color)
 
 
-def pick_layout(args, time_fonts, date_fonts, bottom_height=None):
-    """Choose the time format and fonts so both lines fit on the panel.
+class Layout:
+    """Where everything goes. Time and icon share the top half; the rest of
+    the panel below them is the message area."""
 
-    bottom_height: pixels taken by an icon below the time; None means the
-    date is shown there instead.
-    """
-    # A sample with the widest digits, so the layout never changes while running.
-    sample = time.struct_time((2026, 12, 30, 20, 58, 58, 3, 364, 0))
-    max_w = args.cols - 2
+    def __init__(self, args, fonts):
+        self.scale = max(1, args.rows // 32) if args.icon != "none" else 0
+        self.icon_w = len(HEADPHONES[0]) * self.scale
+        self.icon_h = len(HEADPHONES) * self.scale
 
-    def first_fit(formats, fonts, max_h):
-        for fmt in formats:
+        # Time: biggest font (and the long format if possible) that fits in
+        # the top half, left of the icon. Sample with the widest digits.
+        sample = time.struct_time((2026, 12, 30, 20, 58, 58, 3, 364, 0))
+        room = args.cols - 2 * MARGIN - (self.icon_w + 2 if self.icon_w else 0)
+        self.time_fmt, self.time_font = args.short_time_format, fonts[-1][1]
+        for fmt in (args.time_format, args.short_time_format):
             text = time.strftime(fmt, sample)
-            for _, f in fonts:
-                if text_width(f, text) <= max_w and f.height <= max_h:
-                    return fmt, f
-        return formats[-1], fonts[-1][1]
+            fit = next((f for _, f in fonts if text_width(f, text) <= room and f.height <= args.rows // 2), None)
+            if fit:
+                self.time_fmt, self.time_font = fmt, fit
+                break
+        self.time_x = MARGIN
+        self.time_y = self.time_font.baseline  # font box starts at the top row
 
-    date_fmt, date_font = first_fit(
-        [args.date_format, args.short_date_format], date_fonts, args.rows // 3)
-    if bottom_height is None:
-        bottom_height = date_font.height
-    time_fmt, time_font = first_fit(
-        [args.time_format, args.short_time_format], time_fonts, args.rows - bottom_height - GAP)
-    return time_fmt, time_font, date_fmt, date_font
+        # Icon: top-right, its bottom on the bottom of the digits.
+        self.icon_x = args.cols - MARGIN - self.icon_w
+        self.icon_y = max(0, self.time_y - self.icon_h)
+
+        # Message area: everything below the time.
+        self.area_top = self.time_font.height + 1
+        self.area_h = args.rows - self.area_top
+        self.msg_font = next((f for _, f in fonts if f.height <= self.area_h - 2), fonts[-1][1])
+        self.emoji_h = max(5, min(self.area_h - 2, round(self.msg_font.height * 0.8)))
 
 
 def main():
     args = parse_args()
 
-    scale = icon_scale(args) if args.bottom == "headphones" else 0
-    if args.bottom == "headphones" and scale < 1:
-        print("Panel too small for the headphones icon, showing the date instead.", file=sys.stderr)
-    icon_h = len(HEADPHONES) * scale if scale else None
-
     # Load fonts before creating the matrix: afterwards the process runs as
     # 'daemon' and may no longer be able to read the font folder.
-    time_fonts = load_fonts(args.font_dir, TIME_FONTS)
-    time_fmt, time_font, date_fmt, date_font = pick_layout(
-        args, time_fonts, load_fonts(args.font_dir, DATE_FONTS), icon_h)
-    bottom_h = icon_h if icon_h else date_font.height
+    fonts = load_fonts(args.font_dir, FONTS)
+    layout = Layout(args, fonts)
     time_color = graphics.Color(*args.time_color)
-    date_color = graphics.Color(*args.date_color)
 
     api = None
     if args.api_port:
-        # Messages use the biggest font that fits, with emojis a bit smaller.
-        msg_font = next((f for _, f in time_fonts if f.height <= args.rows - 2), time_fonts[-1][1])
-        emojis = EmojiRenderer(max(5, min(args.rows - 2, round(msg_font.height * 0.8))))
+        emojis = EmojiRenderer(layout.emoji_h)
 
         def prepare(text, color, seconds):
-            return Message(text, color, seconds, msg_font, emojis, args.cols, args.rows)
+            return Message(text, color, seconds, layout.msg_font, emojis,
+                           args.cols, layout.area_top, layout.area_h)
 
         from api import Api
         api = Api(args.api_host, args.api_port, prepare, args.message_color, args.message_seconds)
@@ -179,14 +162,6 @@ def main():
     if api:
         api.start()
 
-    # Centre the two lines vertically as one block.
-    block = time_font.height + GAP + bottom_h
-    top = (args.rows - block) // 2
-    time_y = top + time_font.baseline
-    bottom_top = top + time_font.height + GAP
-    date_y = bottom_top + date_font.baseline
-    icon_x = (args.cols - len(HEADPHONES[0]) * scale) // 2
-
     running = True
 
     def stop(*_):
@@ -199,38 +174,27 @@ def main():
     last = None
     message = None
     while running:
+        t = time.monotonic()
         if api:
             if api.clear.is_set():
                 api.clear.clear()
                 message, last = None, None
-            if message is None:
+            if message is None or message.done(t) or (message.forever and api.has_waiting()):
+                if message is not None:
+                    message, last = None, None
                 message = api.next_message()
-        if message:
-            t = time.monotonic()
-            if message.done(t):
-                message, last = None, None  # next message, or redraw the clock
-                continue
-            canvas.Clear()
-            message.draw(canvas, t)
-            canvas = matrix.SwapOnVSync(canvas)
-            time.sleep(0.02)
-            continue
 
-        now = time.localtime()
-        time_text = time.strftime(time_fmt, now)
-        date_text = time.strftime(date_fmt, now)
-        if (time_text, date_text) != last:
-            last = (time_text, date_text)
+        time_text = time.strftime(layout.time_fmt, time.localtime())
+        if message or time_text != last:  # messages may scroll, so redraw every frame
+            last = time_text
             canvas.Clear()
-            x = (args.cols - text_width(time_font, time_text)) // 2
-            graphics.DrawText(canvas, time_font, x, time_y, time_color, time_text)
-            if icon_h:
-                draw_icon(canvas, HEADPHONES, icon_x, bottom_top, scale, args.icon_color)
-            else:
-                x = (args.cols - text_width(date_font, date_text)) // 2
-                graphics.DrawText(canvas, date_font, x, date_y, date_color, date_text)
+            graphics.DrawText(canvas, layout.time_font, layout.time_x, layout.time_y, time_color, time_text)
+            if layout.scale:
+                draw_icon(canvas, HEADPHONES, layout.icon_x, layout.icon_y, layout.scale, args.icon_color)
+            if message:
+                message.draw(canvas, t)
             canvas = matrix.SwapOnVSync(canvas)
-        time.sleep(0.05)
+        time.sleep(0.02 if message else 0.05)
 
     matrix.Clear()
 

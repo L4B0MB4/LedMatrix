@@ -2,8 +2,9 @@
 
   GET    /          web page with a form to send a message
   POST   /message   show a message. JSON {"text": "...", "color": "#ff8800",
-                    "seconds": 15}, or a plain-text body with just the text
-  DELETE /message   drop the current and queued messages, back to the clock
+                    "seconds": 15}, or a plain-text body with just the text.
+                    seconds 0 keeps the message until the next one arrives
+  DELETE /message   drop the current and queued messages
 """
 
 import json
@@ -40,9 +41,10 @@ PAGE = """<!doctype html>
   <input id="text" maxlength="200" placeholder="Text and emojis, e.g. Dinner! &#x1F35D;" required autofocus>
   <div class="row">
     <label>Colour <input id="color" type="color" value="#ffffff"></label>
-    <label>Seconds <input id="seconds" type="number" min="1" max="600" value="__SECONDS__" style="width:5rem"></label>
+    <label>Seconds <input id="seconds" type="number" min="0" max="600" value="__SECONDS__" style="width:5rem"></label>
+    <span style="color:#888">0 = keep it</span>
   </div>
-  <div class="row"><button>Show</button><button type="button" id="clear">Back to clock</button></div>
+  <div class="row"><button>Show</button><button type="button" id="clear">Clear</button></div>
 </form>
 <div id="status"></div>
 <script>
@@ -102,6 +104,9 @@ class Api:
         host, port = self.server.server_address[:2]
         print(f"Message API listening on http://{host}:{port}/", file=sys.stderr)
 
+    def has_waiting(self):
+        return not self.queue.empty()
+
     def next_message(self):
         try:
             return self.queue.get_nowait()
@@ -126,8 +131,8 @@ class Api:
             raise BadRequest(f"text is longer than {MAX_TEXT} characters")
         color = parse_color(data.get("color"), self.default_color)
         seconds = data.get("seconds", self.default_seconds)
-        if not isinstance(seconds, (int, float)) or not 1 <= seconds <= MAX_SECONDS:
-            raise BadRequest(f"seconds must be between 1 and {MAX_SECONDS}")
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= MAX_SECONDS:
+            raise BadRequest(f"seconds must be between 0 (keep) and {MAX_SECONDS}")
         return text, color, float(seconds)
 
     def _handler(self):
@@ -173,6 +178,6 @@ class Api:
                 while api.next_message() is not None:
                     pass
                 api.clear.set()
-                self._send(200, {"status": "Back to the clock"})
+                self._send(200, {"status": "Cleared"})
 
         return Handler

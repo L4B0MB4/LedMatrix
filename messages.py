@@ -1,5 +1,5 @@
-"""Messages sent through the API: text mixed with emojis, shown full-screen
-and scrolled when wider than the panel."""
+"""Messages sent through the API: text mixed with emojis, shown in the
+message area below the time and scrolled when wider than the panel."""
 
 import math
 import os
@@ -142,7 +142,10 @@ class EmojiRenderer:
 # --- one message on the panel ------------------------------------------------
 
 class Message:
-    def __init__(self, text, color, seconds, font, emojis, cols, rows):
+    """One message in the area from row area_top, area_h rows tall.
+    seconds == 0 keeps it until another message or a clear arrives."""
+
+    def __init__(self, text, color, seconds, font, emojis, cols, area_top, area_h):
         self.text = text
         self.color = graphics.Color(*color)
         self.seconds = seconds
@@ -159,10 +162,13 @@ class Message:
                 self.parts.append((x, "emoji", pixels))
                 x += w + EMOJI_GAP
         self.width = x
-        self.baseline = (rows - font.height) // 2 + font.baseline
-        self.emoji_top = (rows - emojis.height) // 2
+        self.baseline = area_top + (area_h - font.height) // 2 + font.baseline
+        self.emoji_top = area_top + (area_h - emojis.height) // 2
         self.scrolls = self.width > cols
-        if self.scrolls:
+        self.forever = seconds == 0
+        if self.forever:
+            self.duration = float("inf")
+        elif self.scrolls:
             lap = (self.width + cols) / SCROLL_SPEED  # seconds for one pass
             self.duration = max(1, math.ceil(seconds / lap)) * lap
         else:

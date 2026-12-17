@@ -1,14 +1,11 @@
 # LedMatrix
 
-Shows the time on an RGB LED panel driven by a Raspberry Pi 3 with the
-Adafruit RGB Matrix Bonnet, with a headphones icon (or the date) below it.
-It starts by itself when the Pi boots.
+A clock for an RGB LED panel driven by a Raspberry Pi 3 with the Adafruit RGB
+Matrix Bonnet. It starts by itself when the Pi boots.
 
 ```
-  20:58:07      <- time, orange
-    .###.
-   #     #      <- headphones icon, blue
-   ##   ##         (or the date, with --bottom date)
+ 16:45:38      🎧     <- time (orange) top left, headphones icon (blue) top right
+   Hi 🍕              <- message area: text and emojis sent from your phone or a script
 ```
 
 ## Hardware
@@ -55,17 +52,18 @@ sudo systemctl restart ledclock
 
 - Panel size: `--cols 64 --rows 32` (change for 32x32, 64x64 and so on). Fonts are picked automatically to fit.
 - `--brightness 1-100`
-- `--bottom headphones` (default) or `--bottom date`: what is shown below the time. The icon is drawn in `clock.py` (`HEADPHONES`), so you can change its pixels there.
-- `--time-color 255,140,0`, `--icon-color 0,120,255` and `--date-color 0,120,255`
-- `--time-format`, `--date-format`: [strftime](https://docs.python.org/3/library/time.html#time.strftime) codes, e.g. `--time-format %I:%M%p` for 12-hour time.
+- `--icon headphones` (default) or `--icon none`. The icon is drawn in `clock.py` (`HEADPHONES`), so you can change its pixels there.
+- `--time-color 255,140,0` and `--icon-color 0,120,255`
+- `--time-format`: [strftime](https://docs.python.org/3/library/time.html#time.strftime) codes, e.g. `--time-format %I:%M%p` for 12-hour time. If it does not fit next to the icon, `--short-time-format` (`%H:%M`) is used.
 - `--slowdown 2`: raise to 3 or 4 if the picture flickers or shows random pixels.
 - `--api-port 8080` (`0` turns the message API off), `--message-color 255,255,255`, `--message-seconds 15`
 
 ## Sending messages
 
 The clock runs a small web server on port 8080. A message (text and emojis)
-takes over the whole panel, scrolls if it is wider than the panel, and after the
-given number of seconds the clock comes back. Messages sent meanwhile wait their turn.
+appears in the area below the time, scrolls if it is wider than the panel, and
+disappears after the given number of seconds. With `"seconds": 0` it stays until
+the next message arrives. Messages sent meanwhile wait their turn.
 
 **From a browser** (phone or PC on the same network): open `http://<pi-name>:8080/`,
 type a message, pick a colour and press *Show*.
@@ -78,7 +76,7 @@ curl -X POST http://<pi-name>:8080/message \
      -d '{"text": "Dinner is ready 🍝", "color": "#ff8800", "seconds": 20}'
 
 curl -X POST http://<pi-name>:8080/message -d 'Just text works too 👋'
-curl -X DELETE http://<pi-name>:8080/message      # back to the clock now
+curl -X DELETE http://<pi-name>:8080/message      # clear the message area now
 ```
 
 From Windows PowerShell 5.1, send the body as UTF-8 bytes so emojis survive:
@@ -92,7 +90,7 @@ Invoke-RestMethod -Method Post -Uri http://<pi-name>:8080/message -ContentType '
 |-----------|---------------------------|----------------------------------------|
 | `text`    | required                  | up to 200 characters, one line         |
 | `color`   | `--message-color`         | `"#rrggbb"`, `"r,g,b"` or `[r, g, b]`  |
-| `seconds` | `--message-seconds` (15)  | 1–600; scrolling text finishes its pass |
+| `seconds` | `--message-seconds` (15)  | 0–600; 0 keeps it until the next message; scrolling text finishes its pass |
 
 Emojis come from the Noto Color Emoji font and are scaled down to fit the
 panel, so detailed ones get blurry. The API has no password: anyone on your home
